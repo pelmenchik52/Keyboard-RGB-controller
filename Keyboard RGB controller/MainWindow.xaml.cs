@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -13,6 +13,7 @@ namespace TufRgbControl
         private double _hue = 0;
         private bool _policeToggle = false;
         private bool _isInitialized = false;
+        private readonly DispatcherTimer _applyDebounce;
 
         public MainWindow()
         {
@@ -25,6 +26,17 @@ namespace TufRgbControl
                 Interval = TimeSpan.FromMilliseconds(50)
             };
             _effectTimer.Tick += EffectTimer_Tick;
+
+            // Debounce: щоб при перетягуванні повзунка не засипати драйвер сотнями викликів
+            _applyDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+            _applyDebounce.Tick += (_, _) =>
+            {
+                _applyDebounce.Stop();
+                ApplyCurrentSettings();
+            };
+
+            // Вікно не вище за робочу область екрана
+            MaxHeight = SystemParameters.WorkArea.Height;
 
             _isInitialized = true;
             UpdateColorPreview();
@@ -40,10 +52,12 @@ namespace TufRgbControl
 
             UpdateColorPreview();
 
-            // Якщо обрано статичний режим — змінюємо колір на льоту при перетягуванні повзунка
-            if (GetSelectedModeTag() == "Static")
+            // Для апаратних режимів застосовуємо колір на льоту (з debounce).
+            // Кастомні ефекти (веселка/сирена) керують кольором самі.
+            if (!IsCustomMode(GetSelectedModeTag()))
             {
-                ApplyCurrentSettings();
+                _applyDebounce.Stop();
+                _applyDebounce.Start();
             }
         }
 
@@ -63,6 +77,8 @@ namespace TufRgbControl
                 SliderR.Value = byte.Parse(parts[0]);
                 SliderG.Value = byte.Parse(parts[1]);
                 SliderB.Value = byte.Parse(parts[2]);
+
+                _applyDebounce.Stop();
                 ApplyCurrentSettings();
             }
         }
@@ -75,7 +91,10 @@ namespace TufRgbControl
             string[] labels = { "Вимкнено (0)", "33% (Рівень 1)", "66% (Рівень 2)", "100% (Рівень 3)" };
             BrightnessLabel.Text = labels[level];
 
-            _rgbController.SetBrightness(level);
+            bool ok = _rgbController.SetBrightness(level);
+            StatusText.Text = ok
+                ? $"Яскравість: {labels[level]}"
+                : $"Помилка яскравості: {_rgbController.LastError}";
         }
 
         private void ModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -100,7 +119,8 @@ namespace TufRgbControl
             string modeTag = GetSelectedModeTag();
             AuraSpeed speed = GetSelectedSpeed();
 
-            // Зупиняємо кастомний таймер перед зміною режиму
+            // Зупиняємо таймери перед зміною режиму
+            _applyDebounce.Stop();
             _effectTimer.Stop();
 
             if (modeTag == "CustomRainbow")
@@ -128,7 +148,7 @@ namespace TufRgbControl
             bool success = _rgbController.SetRgb(auraMode, r, g, b, speed);
             StatusText.Text = success
                 ? $"Застосовано: {modeTag} ({r}, {g}, {b})"
-                : "Помилка доступу до ASUS WMI (перевірте права адміністратора або драйвер)";
+                : $"Помилка: {_rgbController.LastError} (запустіть від імені адміністратора, перевірте що встановлено ASUS System Control Interface)";
         }
 
         // Логіка кастомних ефектів
@@ -140,7 +160,7 @@ namespace TufRgbControl
             {
                 _hue = (_hue + 2) % 360;
                 var (r, g, b) = HsvToRgb(_hue, 1.0, 1.0);
-                _rgbController.SetRgb(AuraMode.Static, r, g, b);
+                if (!_rgbController.SetRgb(AuraMode.Static, r, g, b)) { StopEffectWithError(); return; }
                 ColorPreview.Background = new SolidColorBrush(Color.FromRgb(r, g, b));
             }
             else if (modeTag == "CustomPolice")
@@ -148,10 +168,18 @@ namespace TufRgbControl
                 _policeToggle = !_policeToggle;
                 byte r = _policeToggle ? (byte)255 : (byte)0;
                 byte b = _policeToggle ? (byte)0 : (byte)255;
-                _rgbController.SetRgb(AuraMode.Static, r, 0, b);
+                if (!_rgbController.SetRgb(AuraMode.Static, r, 0, b)) { StopEffectWithError(); return; }
                 ColorPreview.Background = new SolidColorBrush(Color.FromRgb(r, 0, b));
             }
         }
+
+        private void StopEffectWithError()
+        {
+            _effectTimer.Stop();
+            StatusText.Text = $"Ефект зупинено, помилка: {_rgbController.LastError}";
+        }
+
+        private static bool IsCustomMode(string tag) => tag == "CustomRainbow" || tag == "CustomPolice";
 
         private string GetSelectedModeTag()
         {
@@ -185,6 +213,8 @@ namespace TufRgbControl
         protected override void OnClosed(EventArgs e)
         {
             _effectTimer.Stop();
+            _applyDebounce.Stop();
+            _rgbController.Dispose();
             base.OnClosed(e);
         }
     }
