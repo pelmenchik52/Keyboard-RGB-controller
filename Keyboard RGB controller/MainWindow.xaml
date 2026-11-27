@@ -5,7 +5,8 @@
         Width="580" MinWidth="480" MinHeight="420"
         SizeToContent="Height"
         Background="#121214" Foreground="#F4F4F6" FontSize="15"
-        WindowStartupLocation="CenterScreen" ResizeMode="CanResize">
+        WindowStartupLocation="CenterScreen" ResizeMode="CanResize"
+        Icon="icon.ico">
 
     <Window.Resources>
         <!-- Темні кнопки -->
